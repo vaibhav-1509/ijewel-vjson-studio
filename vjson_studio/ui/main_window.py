@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QPalette, QColor
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMessageBox, QStackedWidget, QStyleFactory, QWidget)
 
 from ..model.document import Document, NotAVjson
 from .context import Context
+from .settings import settings
 from .sections.cameras import CamerasSection
 from .sections.configurator import ConfiguratorSection
 from .sections.environment import EnvironmentSection
@@ -26,7 +27,7 @@ GROUPS = [(None, ["overview"]), ("Scene", ["environment", "cameras", "textures"]
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("vjson-studio-3d", "vjson-studio-3d")
+        self.settings = settings()
         self.ctx = Context()
         self.resize(1600, 950)
         self.setAcceptDrops(True)

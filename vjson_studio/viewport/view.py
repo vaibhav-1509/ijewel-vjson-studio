@@ -11,7 +11,7 @@ import time
 import numpy as np
 import pyvista as pv
 import vtk
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pyvistaqt import QtInteractor
 
@@ -61,6 +61,8 @@ class Viewport(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         self.plotter = QtInteractor(self)
         lay.addWidget(self.plotter.interactor)
+        # take keyboard focus on click, so the numpad snap keys reach the viewport
+        self.plotter.interactor.setFocusPolicy(Qt.StrongFocus)
         p = self.plotter
         p.set_background("#2b2d31", top="#45484f")
         p.enable_terrain_style(mouse_wheel_zooms=True)   # orbit around target, Y stays up
@@ -251,14 +253,22 @@ class Viewport(QWidget):
         c = self.plotter.camera
         c.position = tuple(pos)
         c.focal_point = tuple(tgt)
-        c.up = (0, 1, 0)
+        # the same up vector iJewel derives (world Y, or the look_at fallback when looking straight
+        # up/down), so a top or bottom view is exact instead of degenerate
+        c.up = tuple(sm.basis(pos, tgt)[1])
         self.plotter.reset_camera_clipping_range()
         if render:
             self.plotter.render()
+        self.camera_moved.emit()
+
+    @staticmethod
+    def _fly_leg(a_pos, a_tgt, b_pos, b_tgt, dur, ease, mode, pause=0):
+        return {"fn": lambda t: sm.fly(a_pos, a_tgt, b_pos, b_tgt, t, mode), "dur": max(dur, 1), "ease": ease,
+                "pause": pause}
 
     def fly_to(self, pos, tgt, duration_ms: float = 600, ease: str = "easeInOutSine", mode="spherical", done=None):
         a_pos, a_tgt = self.camera()
-        self._anim_job = {"legs": [(a_pos, a_tgt, tuple(pos), tuple(tgt), max(duration_ms, 1), ease, mode, 0)],
+        self._anim_job = {"legs": [self._fly_leg(a_pos, a_tgt, tuple(pos), tuple(tgt), duration_ms, ease, mode)],
                           "done": done}
         self._start_anim()
 
@@ -268,10 +278,54 @@ class Viewport(QWidget):
         for v in views:
             p = tuple(v["position"][k] for k in "xyz")
             t = tuple(v["target"][k] for k in "xyz")
-            legs.append((prev[0], prev[1], p, t, max(duration_ms, 1), ease, mode, pause_ms))
+            legs.append(self._fly_leg(prev[0], prev[1], p, t, duration_ms, ease, mode, pause_ms))
             prev = (p, t)
         self._anim_job = {"legs": legs, "done": done}
         self._start_anim()
+
+    # ---------- snap orbit ----------
+
+    def orbit(self) -> tuple[float, float, float]:
+        """Current (azimuth, elevation, distance) around the target, degrees."""
+        pos, tgt = self.camera()
+        return sm.orbit_angles(pos, tgt)
+
+    def orbit_to(self, az: float, el: float, dist: float | None = None, duration_ms: float = 280, done=None):
+        """Move to exact angles around the current target. Animates in angle space, so a
+        180 degree turn goes the way the button says instead of through the target."""
+        self.stop()
+        pos, tgt = self.camera()
+        a_az, a_el, a_d = sm.orbit_angles(pos, tgt)
+        b_az, b_el = az, max(-90.0, min(90.0, el))
+        b_d = a_d if dist is None else max(float(dist), 1e-6)
+        if abs(a_el) >= 89.999:
+            a_az = b_az                  # at a pole the azimuth is undefined; don't spin on the way out
+        end = sm.orbit_position(tgt, b_az, b_el, b_d)
+
+        def fn(t):
+            if t >= 1.0:
+                return end, tgt          # land exactly, not on a rounded interpolation
+            return sm.orbit_position(tgt, a_az + (b_az - a_az) * t, a_el + (b_el - a_el) * t,
+                                     a_d + (b_d - a_d) * t), tgt
+        self._anim_job = {"legs": [{"fn": fn, "dur": max(duration_ms, 1), "ease": "easeInOutSine", "pause": 0}],
+                          "done": done}
+        self._start_anim()
+
+    def orbit_by(self, d_az: float = 0.0, d_el: float = 0.0, duration_ms: float = 280):
+        az, el, d = self.orbit()
+        if self._anim_job and self._anim_job.get("target_angles"):
+            az, el = self._anim_job["target_angles"]     # chain presses instead of losing a step mid-turn
+        az, el = az + d_az, max(-90.0, min(90.0, el + d_el))
+        self.orbit_to(az, el, d, duration_ms)
+        self._anim_job["target_angles"] = (az, el)
+
+    def snap_orbit(self, step: float, duration_ms: float = 200):
+        az, el, d = self.orbit()
+        self.orbit_to(sm.snap_angle(az, step), sm.snap_angle(el, step), d, duration_ms)
+
+    def preset(self, name: str, duration_ms: float = 280):
+        az, el = sm.PRESETS[name]
+        self.orbit_to(az, el, None, duration_ms)
 
     def stop(self):
         self._anim.stop()
@@ -291,12 +345,12 @@ class Viewport(QWidget):
         if not job:
             self._anim.stop()
             return
-        a_pos, a_tgt, b_pos, b_tgt, dur, ease, mode, pause = job["legs"][job["leg"]]
+        leg = job["legs"][job["leg"]]
         elapsed = (time.perf_counter() - job["t0"]) * 1000
-        t = min(elapsed / dur, 1.0)
-        pos, tgt = sm.fly(a_pos, a_tgt, b_pos, b_tgt, sm.ease(ease, t), mode)
+        t = min(elapsed / leg["dur"], 1.0)
+        pos, tgt = leg["fn"](1.0 if t >= 1.0 else sm.ease(leg["ease"], t))
         self.set_camera(pos, tgt)
-        if elapsed >= dur + pause:
+        if elapsed >= leg["dur"] + leg["pause"]:
             job["leg"] += 1
             job["t0"] = time.perf_counter()
             if job["leg"] >= len(job["legs"]):

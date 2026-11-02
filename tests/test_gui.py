@@ -156,3 +156,86 @@ def test_rename_configurator_entry_from_both_pages(win, qtbot):
     win.undo()
     win.undo()
     assert [v["title"] for v in mat.usage_of(win.ctx.data, u)] == [old]
+
+
+def test_snap_orbit_controls(win, qtbot):
+    from PySide6.QtCore import Qt
+    from vjson_studio.viewport import scene_math as sm
+    panel = win.viewport
+    vp = panel.view
+    vp.set_camera((0.0, 0.0, 10.0), (0.0, 0.0, 0.0))
+    done = lambda: not vp.animating
+
+    vp.orbit_by(90)
+    qtbot.waitUntil(done, timeout=3000)
+    pos, tgt = vp.camera()
+    assert pos == pytest.approx((10.0, 0.0, 0.0), abs=1e-9)          # exact quarter turn, same distance
+
+    vp.orbit_by(180)                                                   # flips to the other side, not through the target
+    qtbot.waitUntil(done, timeout=3000)
+    assert vp.camera()[0] == pytest.approx((-10.0, 0.0, 0.0), abs=1e-9)
+
+    vp.preset("top")
+    qtbot.waitUntil(done, timeout=3000)
+    az, el, d = vp.orbit()
+    assert el == pytest.approx(90.0) and d == pytest.approx(10.0)
+
+    vp.set_camera(sm.orbit_position((0, 0, 0), 37.0, 22.0, 6.0), (0, 0, 0))
+    panel.step_box.setCurrentIndex(panel.step_box.findData(15))
+    vp.snap_orbit(panel.step())
+    qtbot.waitUntil(done, timeout=3000)
+    az, el, d = vp.orbit()
+    assert (round(az, 9), round(el, 9), round(d, 9)) == (30.0, 15.0, 6.0)
+
+    # typed angles move the camera exactly
+    for k, v in (("az", "-45"), ("el", "30"), ("dist", "8")):
+        panel.pose[k].setText(v)
+    panel._pose_typed()
+    qtbot.waitUntil(done, timeout=3000)
+    assert tuple(round(x, 9) for x in vp.orbit()) == (-45.0, 30.0, 8.0)
+    assert panel.pose["az"].text() == "-45"
+
+    # adding a view after snapping stores the exact pose
+    win.go("cameras")
+    vp.preset("front")
+    qtbot.waitUntil(done, timeout=3000)
+    win.sections["cameras"].add_from_viewport()
+    v = cam.views(win.ctx.data)[-1]
+    assert (v["position"]["x"], v["position"]["y"]) == (0.0, 0.0)
+
+
+def test_numpad_keys_only_act_in_viewport(win, qtbot):
+    from PySide6.QtCore import Qt
+    vp = win.viewport.view
+    vp.set_camera((0.0, 0.0, 10.0), (0.0, 0.0, 0.0))
+    # focus a table: numpad digits must type, not orbit
+    win.go("materials")
+    t = win.sections["materials"].table
+    t.setFocus()
+    qtbot.keyClick(t, Qt.Key_6, Qt.KeypadModifier)
+    qtbot.wait(400)
+    assert vp.camera()[0] == pytest.approx((0.0, 0.0, 10.0))
+    # focus the viewport: Num 6 orbits right by the step
+    win.viewport.step_box.setCurrentIndex(win.viewport.step_box.findData(90))
+    vp.plotter.interactor.setFocus()
+    qtbot.keyClick(vp.plotter.interactor, Qt.Key_6, Qt.KeypadModifier)
+    qtbot.waitUntil(lambda: not vp.animating, timeout=3000)
+    assert vp.camera()[0] == pytest.approx((10.0, 0.0, 0.0), abs=1e-9)
+
+
+def test_enter_in_a_cell_commits_and_moves_down(win, qtbot):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QLineEdit
+    win.go("cameras")
+    t = win.sections["cameras"].table
+    col = [c.label for c in t.cols].index("Duration")
+    t.setCurrentCell(0, col)
+    t.editItem(t.item(0, col))
+    qtbot.wait(50)
+    editor = QApplication.focusWidget()
+    assert isinstance(editor, QLineEdit)
+    editor.setText("2.5")
+    qtbot.keyClick(editor, Qt.Key_Return)
+    qtbot.wait(50)
+    assert cam.views(win.ctx.data)[0]["duration"] == 2.5
+    assert t.currentRow() == 1

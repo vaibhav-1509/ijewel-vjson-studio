@@ -212,3 +212,30 @@ def test_set_material_entry(doc):
     mat.add_variation(d, "second-entry", lone)                            # now in two entries
     with pytest.raises(ValueError):
         mat.set_material_entry(d, lone, "ambiguous")
+
+
+def test_orbit_angles_round_trip_and_presets():
+    from vjson_studio.viewport import scene_math as sm
+    tgt = (0.1, -0.3, 0.05)
+    for az, el, d in ((0, 0, 10), (90, 0, 5), (180, 15, 7.5), (-90, -30, 3), (37.5, 62.25, 12), (0, 90, 4), (0, -90, 4)):
+        pos = sm.orbit_position(tgt, az, el, d)
+        a2, e2, d2 = sm.orbit_angles(pos, tgt)
+        assert d2 == pytest.approx(d)
+        assert e2 == pytest.approx(el, abs=1e-9)
+        if abs(el) < 90:
+            assert sm.wrap180(a2) == pytest.approx(sm.wrap180(az), abs=1e-9)
+    # exact multiples of 90 give clean coordinates, not 6e-17 dust
+    assert sm.orbit_position((0, 0, 0), 90, 0, 10) == (10.0, 0.0, 0.0)
+    assert sm.orbit_position((0, 0, 0), 180, 0, 10) == (0.0, 0.0, -10.0)
+    assert sm.orbit_position((0, 0, 0), 0, 90, 10) == (0.0, 10.0, 0.0)
+    assert sm.snap_angle(37.0, 15) == 30 and sm.snap_angle(38.0, 15) == 45 and sm.snap_angle(-46, 90) == -90
+    assert sm.wrap180(270) == -90 and sm.wrap180(-180) == 180
+
+
+def test_top_view_orientation_is_well_defined():
+    from vjson_studio.viewport import scene_math as sm
+    pos = sm.orbit_position((0, 0, 0), 0, 90, 5)
+    q = cam.look_at_orient(pos, (0, 0, 0))["quaternion"]
+    assert abs(sum(q[k] ** 2 for k in "xyzw") - 1) < 1e-12
+    right, up, fwd = sm.basis(pos, (0, 0, 0))
+    assert abs(sum(u * f for u, f in zip(up, fwd))) < 1e-12          # up is perpendicular to the view
