@@ -71,6 +71,49 @@ def ground_grid(extent: float, y: float = 0.0, cells: int = 20, major_every: int
     return out
 
 
+# ---------- orbit angles (for snap / precise posing) ----------
+# azimuth 0 = camera on +Z looking back at the target (three.js "front"); +90 = camera on +X (right side).
+# elevation +90 = straight above (top view), -90 = straight below. Angles in degrees.
+
+PRESETS = {"front": (0.0, 0.0), "back": (180.0, 0.0), "right": (90.0, 0.0), "left": (-90.0, 0.0),
+           "top": (0.0, 90.0), "bottom": (0.0, -90.0)}
+
+
+def orbit_angles(pos, tgt) -> tuple[float, float, float]:
+    """(azimuth, elevation, distance) of a camera at ``pos`` looking at ``tgt``."""
+    d = np.asarray(pos, float) - np.asarray(tgt, float)
+    r = float(np.linalg.norm(d))
+    if r < 1e-12:
+        return 0.0, 0.0, 0.0
+    el = math.degrees(math.asin(max(-1.0, min(1.0, d[1] / r))))
+    az = math.degrees(math.atan2(d[0], d[2])) if math.hypot(d[0], d[2]) > 1e-12 * r else 0.0
+    return az, el, r
+
+
+def _clean(x: float, scale: float) -> float:
+    # sin/cos of exact multiples of 90 leave ~1e-17 dust; keep the saved numbers tidy
+    return 0.0 if abs(x) < 1e-12 * max(scale, 1.0) else x
+
+
+def orbit_position(tgt, az: float, el: float, dist: float) -> tuple[float, float, float]:
+    """Camera position for the given angles around ``tgt``."""
+    el = max(-90.0, min(90.0, el))
+    a, e = math.radians(az), math.radians(el)
+    off = (dist * math.cos(e) * math.sin(a), dist * math.sin(e), dist * math.cos(e) * math.cos(a))
+    off = tuple(_clean(v, dist) for v in off)
+    return tuple(float(t) + o for t, o in zip(tgt, off))
+
+
+def snap_angle(value: float, step: float) -> float:
+    return round(value / step) * step if step > 0 else value
+
+
+def wrap180(a: float) -> float:
+    """Angle in (-180, 180]."""
+    a = (a + 180.0) % 360.0 - 180.0
+    return 180.0 if a == -180.0 else a
+
+
 def basis(pos, tgt):
     """Camera right/up/forward for a look-at with world-up Y (three.js convention)."""
     pos, tgt = np.asarray(pos, float), np.asarray(tgt, float)

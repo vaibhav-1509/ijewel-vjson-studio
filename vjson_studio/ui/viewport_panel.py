@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton,
                                QVBoxLayout, QWidget)
 
@@ -13,6 +13,7 @@ from ..model import materials as mat
 from ..viewport import scene_math as sm
 from ..viewport.glb import load_glb
 from ..viewport.view import Viewport
+from .settings import settings
 from .widgets import NumberEdit
 
 ASPECTS = [("No frame", None), ("1:1", 1.0), ("4:3", 4 / 3), ("3:2", 1.5), ("16:9", 16 / 9), ("9:16", 9 / 16),
@@ -23,7 +24,7 @@ class ViewportPanel(QWidget):
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
         self.ctx = ctx
-        self.settings = QSettings("vjson-studio-3d", "vjson-studio-3d")
+        self.settings = settings()
         self.glb_path: Path | None = None
 
         top = QHBoxLayout()
@@ -87,8 +88,114 @@ class ViewportPanel(QWidget):
         lay.addLayout(fit)
         lay.addLayout(tog)
         lay.addWidget(self.view, 1)
+        lay.addLayout(self._snap_bar())
+        lay.addLayout(self._pose_bar())
         self.view.view_clicked.connect(self.ctx.select_view)
+        self.view.camera_moved.connect(self.show_pose)
         self.ctx.view_selected.connect(lambda i: self.refresh_views())
+        self._keys()
+        self.show_pose()
+
+    # ---------- snap orbit / precise pose ----------
+
+    def _btn(self, text, tip, fn, width=None):
+        b = QPushButton(text)
+        b.setToolTip(tip)
+        b.clicked.connect(fn)
+        if width:
+            b.setFixedWidth(width)
+        b.setFocusPolicy(Qt.NoFocus)          # keep keyboard focus on the viewport for the numpad keys
+        return b
+
+    def step(self) -> float:
+        return float(self.step_box.currentData())
+
+    def _snap_bar(self):
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Orbit step:"))
+        self.step_box = QComboBox()
+        for s in (1, 5, 15, 30, 45, 90):
+            self.step_box.addItem(f"{s}°", s)
+        self.step_box.setCurrentIndex(self.step_box.findData(int(self.settings.value("orbit_step", 15))))
+        self.step_box.currentIndexChanged.connect(lambda _i: self.settings.setValue("orbit_step", int(self.step())))
+        row.addWidget(self.step_box)
+        v = self.view
+        row.addWidget(self._btn("⟲ Left", "Orbit left by the step (Num 4)", lambda: v.orbit_by(-self.step()), 64))
+        row.addWidget(self._btn("Right ⟳", "Orbit right by the step (Num 6)", lambda: v.orbit_by(self.step()), 64))
+        row.addWidget(self._btn("▲ Up", "Orbit up by the step (Num 8)", lambda: v.orbit_by(0, self.step()), 54))
+        row.addWidget(self._btn("▼ Down", "Orbit down by the step (Num 2)", lambda: v.orbit_by(0, -self.step()), 64))
+        row.addWidget(self._btn("90° ⟲", "Orbit left 90°", lambda: v.orbit_by(-90), 54))
+        row.addWidget(self._btn("90° ⟳", "Orbit right 90°", lambda: v.orbit_by(90), 54))
+        row.addWidget(self._btn("180°", "Orbit to the opposite side (Num 9)", lambda: v.orbit_by(180), 50))
+        row.addWidget(self._btn("Snap", "Round the current angles to the nearest step (Num 5)",
+                                lambda: v.snap_orbit(self.step()), 50))
+        row.addStretch()
+        return row
+
+    def _pose_bar(self):
+        row = QHBoxLayout()
+        for name, label, key in (("front", "Front", "Num 1"), ("back", "Back", "Ctrl+Num 1"),
+                                 ("left", "Left", "Ctrl+Num 3"), ("right", "Right", "Num 3"),
+                                 ("top", "Top", "Num 7"), ("bottom", "Bottom", "Ctrl+Num 7")):
+            row.addWidget(self._btn(label, f"{label} view around the current target ({key})",
+                                    lambda _=False, n=name: self.view.preset(n), 52))
+        row.addSpacing(10)
+        self.pose = {}
+        for k, label, tip in (("az", "Az", "Azimuth in degrees: 0 = front (+Z), 90 = right (+X), 180 = back"),
+                              ("el", "El", "Elevation in degrees: 0 = level, 90 = top, -90 = bottom"),
+                              ("dist", "Dist", "Distance from the target")):
+            lab = QLabel(label)
+            lab.setToolTip(tip)
+            e = NumberEdit(0.0, width=64)
+            e.setToolTip(tip + " - type a value and press Enter")
+            e.committed.connect(lambda _v: self._pose_typed())
+            self.pose[k] = e
+            row.addWidget(lab)
+            row.addWidget(e)
+        row.addStretch()
+        return row
+
+    def show_pose(self):
+        """Readout of the camera's exact angles - updated after every move."""
+        az, el, d = self.view.orbit()
+        for k, v in (("az", round(sm.wrap180(az), 3)), ("el", round(el, 3)), ("dist", round(d, 4))):
+            e = self.pose[k]
+            if not e.hasFocus():
+                e.setText(f"{v:g}")
+                e._like = v
+                e.setCursorPosition(0)
+
+    def _pose_typed(self):
+        try:
+            az, el, d = (float(self.pose[k].text()) for k in ("az", "el", "dist"))
+        except ValueError:
+            self.show_pose()
+            return
+        if d <= 0:
+            self.show_pose()
+            return
+        self.view.orbit_to(az, el, d)
+
+    def _keys(self):
+        """Blender-style numpad keys, active only while the viewport has focus - so typing
+        digits into a table or form never moves the camera."""
+        from PySide6.QtGui import QKeySequence, QShortcut
+        v = self.view
+        K = Qt.KeypadModifier
+        binds = [
+            (K | Qt.Key_4, lambda: v.orbit_by(-self.step())), (K | Qt.Key_6, lambda: v.orbit_by(self.step())),
+            (K | Qt.Key_8, lambda: v.orbit_by(0, self.step())), (K | Qt.Key_2, lambda: v.orbit_by(0, -self.step())),
+            (K | Qt.Key_9, lambda: v.orbit_by(180)), (K | Qt.Key_5, lambda: v.snap_orbit(self.step())),
+            (K | Qt.Key_1, lambda: v.preset("front")), (Qt.ControlModifier | K | Qt.Key_1, lambda: v.preset("back")),
+            (K | Qt.Key_3, lambda: v.preset("right")), (Qt.ControlModifier | K | Qt.Key_3, lambda: v.preset("left")),
+            (K | Qt.Key_7, lambda: v.preset("top")), (Qt.ControlModifier | K | Qt.Key_7, lambda: v.preset("bottom")),
+        ]
+        self._shortcuts = []
+        for seq, fn in binds:
+            s = QShortcut(QKeySequence(seq), self.view)
+            s.setContext(Qt.WidgetWithChildrenShortcut)
+            s.activated.connect(fn)
+            self._shortcuts.append(s)
 
     # ---------- GLB ----------
 

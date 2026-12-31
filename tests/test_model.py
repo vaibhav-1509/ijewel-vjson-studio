@@ -130,6 +130,39 @@ def test_delete_drops_orphan_variations(doc):
     assert u not in mat.materials(doc.data) and not mat.title_taken(doc.data, "temp-mat")
 
 
+def test_case_only_rename_updates_entry_uuid(doc):
+    d = doc.data
+    u = mat.create_material(d, "mainstone-test_Square-yellow", "diamond", 0xFFFF00)
+    var = mat.usage_of(d, u)[0]
+    mat.rename_variation(d, var, "mainstone-test_square-yellow")
+    assert var["uuid"] == var["title"] == "mainstone-test_square-yellow"
+
+
+def test_rename_repairs_an_entry_whose_uuid_had_drifted(doc):
+    d = doc.data
+    u = mat.create_material(d, "drift-a", "diamond", 0xFFFF00)
+    var = mat.usage_of(d, u)[0]
+    var["uuid"] = "Drift-A"
+    mat.rename_variation(d, var, "drift-b")
+    assert var["uuid"] == var["title"] == "drift-b"
+    var["uuid"] = "Drift-B"
+    assert mat.rename_material(d, u, "drift-b") == 0      # material name is still drift-a, the title differs
+    assert mat.rename_material(d, u, "drift-c") == 1
+    assert var["uuid"] == var["title"] == "drift-c"
+
+
+def test_validate_finds_and_fixes_drifted_entry_uuid(doc):
+    d = doc.data
+    u = mat.create_material(d, "x_square.001", "diamond", 0xFFFF00)
+    var = mat.usage_of(d, u)[0]
+    find = lambda: [i for i in validate(d) if "uuid differs from the title" in i.msg]
+    var["uuid"] = "x_square\\.001"                        # iJewel's own regex escaping is fine
+    assert not find()
+    var["uuid"] = "x_Square.001"
+    find()[0].fix(d)
+    assert var["uuid"] == "x_square.001" and not find()
+
+
 def test_duplicate_variation_title_is_refused(doc):
     with pytest.raises(ValueError):
         mat.add_variation(doc.data, "metal-main")
@@ -212,3 +245,30 @@ def test_set_material_entry(doc):
     mat.add_variation(d, "second-entry", lone)                            # now in two entries
     with pytest.raises(ValueError):
         mat.set_material_entry(d, lone, "ambiguous")
+
+
+def test_orbit_angles_round_trip_and_presets():
+    from vjson_studio.viewport import scene_math as sm
+    tgt = (0.1, -0.3, 0.05)
+    for az, el, d in ((0, 0, 10), (90, 0, 5), (180, 15, 7.5), (-90, -30, 3), (37.5, 62.25, 12), (0, 90, 4), (0, -90, 4)):
+        pos = sm.orbit_position(tgt, az, el, d)
+        a2, e2, d2 = sm.orbit_angles(pos, tgt)
+        assert d2 == pytest.approx(d)
+        assert e2 == pytest.approx(el, abs=1e-9)
+        if abs(el) < 90:
+            assert sm.wrap180(a2) == pytest.approx(sm.wrap180(az), abs=1e-9)
+    # exact multiples of 90 give clean coordinates, not 6e-17 dust
+    assert sm.orbit_position((0, 0, 0), 90, 0, 10) == (10.0, 0.0, 0.0)
+    assert sm.orbit_position((0, 0, 0), 180, 0, 10) == (0.0, 0.0, -10.0)
+    assert sm.orbit_position((0, 0, 0), 0, 90, 10) == (0.0, 10.0, 0.0)
+    assert sm.snap_angle(37.0, 15) == 30 and sm.snap_angle(38.0, 15) == 45 and sm.snap_angle(-46, 90) == -90
+    assert sm.wrap180(270) == -90 and sm.wrap180(-180) == 180
+
+
+def test_top_view_orientation_is_well_defined():
+    from vjson_studio.viewport import scene_math as sm
+    pos = sm.orbit_position((0, 0, 0), 0, 90, 5)
+    q = cam.look_at_orient(pos, (0, 0, 0))["quaternion"]
+    assert abs(sum(q[k] ** 2 for k in "xyzw") - 1) < 1e-12
+    right, up, fwd = sm.basis(pos, (0, 0, 0))
+    assert abs(sum(u * f for u, f in zip(up, fwd))) < 1e-12          # up is perpendicular to the view

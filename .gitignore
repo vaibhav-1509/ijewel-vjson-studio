@@ -15,6 +15,7 @@ tests/_screens/
 
 # private sample data - never published (models and scenes may be client designs)
 /test.vjson
+/eternity-view-*.vjson
 /ref.glb
 /vjson-studio.html
 /samples/

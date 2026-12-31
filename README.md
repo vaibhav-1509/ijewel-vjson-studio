@@ -60,6 +60,16 @@ configurator titles, so the viewport colours any compatible model from the vjson
 | Fly to the selected view | Ctrl+Shift+G |
 | Play all views / stop | Ctrl+Shift+P / Esc |
 
+**Precise posing.** Below the viewport, orbit around the target in exact steps: pick a step
+(1°, 5°, 15°, 30°, 45°, 90°) and use Left / Right / Up / Down, the 90° buttons, **180°** to jump
+to the opposite side, or **Snap** to round the current angle to the step. Front / Back / Left /
+Right / Top / Bottom jump to exact views. The **Az / El / Dist** boxes show the camera's
+azimuth (0 = front, 90 = right), elevation (90 = top) and distance — type values and press
+Enter to pose the camera exactly, then *Add from viewport*.
+
+With the viewport focused, the numpad works like Blender: 4 / 6 / 8 / 2 orbit by the step,
+9 flips 180°, 5 snaps, 1 / 3 / 7 front / right / top (with Ctrl: back / left / bottom).
+
 Moving the viewport never changes a saved view until you press an update button. With
 **Follow** on, selecting or editing a view moves the viewport to it.
 

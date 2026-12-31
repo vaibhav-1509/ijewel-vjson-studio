@@ -14,7 +14,7 @@ from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGroupBox,
+from PySide6.QtWidgets import (QAbstractItemDelegate, QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QFormLayout, QGroupBox,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSizePolicy, QTableWidget,
                                QTableWidgetItem, QWidget)
 
@@ -382,7 +382,7 @@ class DataTable(QTableWidget):
     def closeEditor(self, editor, hint):
         # Enter inside a cell commits and moves down, like a spreadsheet
         super().closeEditor(editor, hint)
-        if hint == QAbstractItemView.SubmitModelCache:
+        if hint == QAbstractItemDelegate.EndEditHint.SubmitModelCache:
             r = self.currentRow() + 1
             if r < self.rowCount():
                 self.setCurrentCell(r, self.currentColumn())
