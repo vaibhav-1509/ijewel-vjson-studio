@@ -130,6 +130,39 @@ def test_delete_drops_orphan_variations(doc):
     assert u not in mat.materials(doc.data) and not mat.title_taken(doc.data, "temp-mat")
 
 
+def test_case_only_rename_updates_entry_uuid(doc):
+    d = doc.data
+    u = mat.create_material(d, "mainstone-test_Square-yellow", "diamond", 0xFFFF00)
+    var = mat.usage_of(d, u)[0]
+    mat.rename_variation(d, var, "mainstone-test_square-yellow")
+    assert var["uuid"] == var["title"] == "mainstone-test_square-yellow"
+
+
+def test_rename_repairs_an_entry_whose_uuid_had_drifted(doc):
+    d = doc.data
+    u = mat.create_material(d, "drift-a", "diamond", 0xFFFF00)
+    var = mat.usage_of(d, u)[0]
+    var["uuid"] = "Drift-A"
+    mat.rename_variation(d, var, "drift-b")
+    assert var["uuid"] == var["title"] == "drift-b"
+    var["uuid"] = "Drift-B"
+    assert mat.rename_material(d, u, "drift-b") == 0      # material name is still drift-a, the title differs
+    assert mat.rename_material(d, u, "drift-c") == 1
+    assert var["uuid"] == var["title"] == "drift-c"
+
+
+def test_validate_finds_and_fixes_drifted_entry_uuid(doc):
+    d = doc.data
+    u = mat.create_material(d, "x_square.001", "diamond", 0xFFFF00)
+    var = mat.usage_of(d, u)[0]
+    find = lambda: [i for i in validate(d) if "uuid differs from the title" in i.msg]
+    var["uuid"] = "x_square\\.001"                        # iJewel's own regex escaping is fine
+    assert not find()
+    var["uuid"] = "x_Square.001"
+    find()[0].fix(d)
+    assert var["uuid"] == "x_square.001" and not find()
+
+
 def test_duplicate_variation_title_is_refused(doc):
     with pytest.raises(ValueError):
         mat.add_variation(doc.data, "metal-main")

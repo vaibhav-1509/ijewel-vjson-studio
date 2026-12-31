@@ -38,6 +38,16 @@ def validate(doc: dict) -> list[Issue]:
         issues.append(Issue(ERR, f"{len(dup)} duplicate configurator title(s)",
                             ", ".join(f"{t} x{n}" for t, n in list(dup.items())[:12]), keep_first, "Keep first of each"))
 
+    drifted = [v for v in vs if mat.entry_out_of_sync(v)]
+    if drifted:
+        def sync_uuids(d):
+            for v in mat.variations(d):
+                if mat.entry_out_of_sync(v):
+                    v["uuid"] = v.get("title")
+        issues.append(Issue(WARN, f"{len(drifted)} configurator entr{'ies' if len(drifted) > 1 else 'y'} whose uuid differs from the title",
+                            ", ".join(f"{v.get('title')} (uuid {v.get('uuid')})" for v in drifted[:8]),
+                            sync_uuids, "Set uuid = title"))
+
     missing = [v for v in vs if any(x.get("uuid") not in mats for x in v.get("materials") or [])]
     if missing:
         def drop_broken(d):

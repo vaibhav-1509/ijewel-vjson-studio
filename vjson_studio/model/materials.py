@@ -107,6 +107,15 @@ def find_by_name(doc: dict, name: str) -> list[dict]:
     return [m for m in materials(doc).values() if m.get("name") == name]
 
 
+def entry_out_of_sync(var: dict) -> bool:
+    """True when an entry's uuid no longer equals its title (exact, so a capital letter counts).
+
+    iJewel escapes regex characters in some uuids (``white\\.001`` for ``white.001``); that is not a mismatch.
+    """
+    u, t = var.get("uuid"), var.get("title")
+    return u != t and re.sub(r"\\(.)", r"\1", u or "") != t
+
+
 def unique_title(doc: dict, base: str) -> str:
     t, i = base, 2
     while title_taken(doc, t):
@@ -173,9 +182,7 @@ def rename_material(doc: dict, mat_uuid: str, new_name: str) -> int:
     for v in variations(doc):
         mats = v.get("materials") or []
         if v.get("title") == old and len(mats) == 1 and mats[0].get("uuid") == mat_uuid and not title_taken(doc, new_name):
-            if v.get("uuid") == v.get("title"):
-                v["uuid"] = new_name
-            v["title"] = new_name
+            v["uuid"] = v["title"] = new_name
             synced += 1
     return synced
 
@@ -217,11 +224,10 @@ def add_variation(doc: dict, title: str, mat_uuid: str | None = None) -> None:
 
 
 def rename_variation(doc: dict, var: dict, new_title: str) -> None:
+    """Rename an entry. Its uuid always follows the title, even if the two had drifted apart."""
     if new_title != var.get("title") and title_taken(doc, new_title):
         raise ValueError(f"'{new_title}' already exists - titles must be unique")
-    if var.get("uuid") == var.get("title"):
-        var["uuid"] = new_title
-    var["title"] = new_title
+    var["uuid"] = var["title"] = new_title
 
 
 def set_material_entry(doc: dict, mat_uuid: str, title: str) -> str:
